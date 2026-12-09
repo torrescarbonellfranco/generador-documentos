@@ -16,9 +16,12 @@ import HeaderInstitucional from "@/components/HeaderInstitucional";
 import PantallaInicioModulos from "@/components/PantallaInicioModulos";
 import ModalNormaLegal from "@/components/ModalNormaLegal";
 import CaratulaControlModal from "@/components/CaratulaControlModal";
+import HistorialProyectosModal from "@/components/HistorialProyectosModal";
 import ModalAuthProyectos from "@/components/auth/ModalAuthProyectos";
 import ModalAuthVerificacion from "@/components/auth/ModalAuthVerificacion";
 import { useAuth } from "@/context/AuthContext";
+import { useProyectosGuardados, ProyectoGuardado } from "@/lib/proyectosStorage";
+import { determinarTipoNorma } from "@/lib/normaRules";
 import AltyAssistant from "@/components/AltyAssistant";
 import Step1TipoAlteracion from "@/components/Step1TipoAlteracion";
 import Step2Modalidad from "@/components/Step2Modalidad";
@@ -160,6 +163,7 @@ const DEMO_DATA: AdendaData = {
         "Que mediante Orden de Servicio N° 7, la Inspección de Obra otorgó conformidad a la ampliación de plazo requerida e informó que procederá a iniciar las actuaciones correspondientes para la tramitación del expediente de alteración contractual;",
     },
   ],
+  subsecretariaConformidad: "actual",
 };
 
 const INITIAL_DATA: AdendaData = {
@@ -202,6 +206,7 @@ const INITIAL_DATA: AdendaData = {
   variacionesAnteriores: [],
   incluyeItemsNuevos: true,
   comunicacionesObra: [],
+  subsecretariaConformidad: "actual",
 };
 
 export default function HomePage() {
@@ -212,6 +217,10 @@ export default function HomePage() {
   const [formData, setFormData] = useState<AdendaData>(INITIAL_DATA);
   const [isModalNormaOpen, setIsModalNormaOpen] = useState<boolean>(false);
   const [isCaratulaOpen, setIsCaratulaOpen] = useState<boolean>(false);
+  const [isHistorialOpen, setIsHistorialOpen] = useState<boolean>(false);
+  const [isGuardando, setIsGuardando] = useState<boolean>(false);
+  const [currentProyectoId, setCurrentProyectoId] = useState<string | null>(null);
+  const { proyectos, guardar: guardarProyectoStorage } = useProyectosGuardados();
   const [isAuthProyectosModalOpen, setIsAuthProyectosModalOpen] =
     useState<boolean>(false);
   const [isAuthVerificacionModalOpen, setIsAuthVerificacionModalOpen] =
@@ -338,6 +347,66 @@ export default function HomePage() {
     }
   };
 
+  const handleGuardarProyecto = () => {
+    setIsGuardando(true);
+    setErrorMessage(null);
+    try {
+      const expResuelto =
+        formData.expediente ||
+        (formData.expedienteNumero
+          ? ensamblarExpediente(formData.expedienteNumero, formData.expedienteAnio || "")
+          : "") ||
+        "S/N";
+      const alcResuelto = formData.alcance ? ` - Alcance ${formData.alcance}` : "";
+      const expedienteCompleto = `${expResuelto}${alcResuelto}`;
+
+      const modalidadTipo =
+        formData.modalidadContratoTipo || formData.modalidadContrato || "Licitación Pública";
+      const competencia = determinarTipoNorma(formData.tipoAlteracion, modalidadTipo);
+      const tipoNormaStr = competencia.tipoNorma === "Decreto" ? "DECRETO" : "RESOLUCION";
+
+      const guardado = guardarProyectoStorage({
+        id: currentProyectoId || undefined,
+        expediente: expedienteCompleto,
+        obra: formData.obra || "Obra sin denominación",
+        empresa: formData.empresa || "Sin empresa asignada",
+        tipoNorma: tipoNormaStr,
+        datosFormulario: formData,
+        contenidoNorma: {
+          tipoNorma: competencia.tipoNorma,
+          subsecretariaConformidad: formData.subsecretariaConformidad,
+        },
+        contenidoAdenda: {
+          tipoAlteracion: formData.tipoAlteracion,
+          modalidad: formData.modalidad,
+        },
+        datosCaratula: {
+          nroCuadro: formData.nroCuadro,
+          expediente: expedienteCompleto,
+        },
+      });
+
+      setCurrentProyectoId(guardado.id);
+      setSuccessFile(`Proyecto "${expedienteCompleto}" guardado localmente con éxito.`);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Error desconocido al guardar el proyecto en el navegador.";
+      setErrorMessage(msg);
+    } finally {
+      setIsGuardando(false);
+    }
+  };
+
+  const handleCargarProyectoGuardado = (proyecto: ProyectoGuardado) => {
+    if (proyecto.datosFormulario) {
+      setFormData(proyecto.datosFormulario);
+      setCurrentProyectoId(proyecto.id);
+      setModuloActivo(proyecto.tipoNorma === "DECRETO" ? "norma" : "adenda");
+      setCurrentStep(3);
+      setSuccessFile(`Proyecto cargado desde historial: ${proyecto.expediente}`);
+    }
+  };
+
   const stepsList = [
     { num: 1, title: "Tipo de Alteración", desc: formData.tipoAlteracion },
     { num: 2, title: "Modalidad", desc: formData.modalidad },
@@ -358,6 +427,8 @@ export default function HomePage() {
             ? handleLoadDemo
             : undefined
         }
+        onOpenHistorial={() => setIsHistorialOpen(true)}
+        totalGuardados={proyectos.length}
       />
 
       {/* Contenido Dinámico */}
@@ -389,6 +460,13 @@ export default function HomePage() {
               </button>
 
               <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIsHistorialOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 shadow-2xs transition-all hover:scale-[1.02]"
+                >
+                  Proyectos Guardados ({proyectos.length})
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsCaratulaOpen(true)}
@@ -563,6 +641,8 @@ export default function HomePage() {
                   onGenerar={handleDescargar}
                   onGenerarNorma={handleDescargarNormaLegal}
                   onOpenCaratula={() => setIsCaratulaOpen(true)}
+                  onGuardarProyecto={handleGuardarProyecto}
+                  isGuardando={isGuardando}
                 />
               </div>
             </div>
@@ -581,6 +661,13 @@ export default function HomePage() {
         isOpen={isCaratulaOpen}
         onClose={() => setIsCaratulaOpen(false)}
         data={formData}
+      />
+
+      {/* Modal de Historial de Proyectos Guardados en Navegador */}
+      <HistorialProyectosModal
+        isOpen={isHistorialOpen}
+        onClose={() => setIsHistorialOpen(false)}
+        onCargarProyecto={handleCargarProyectoGuardado}
       />
 
       {/* Modal de Seguridad Nivel 2: Autorización para Generación de Proyectos */}

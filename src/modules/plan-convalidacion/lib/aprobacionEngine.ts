@@ -6,6 +6,7 @@ import {
   FilaCurvaInversion,
   ResultadoConvalidacion,
   ColumnaCierreInfo,
+  ReconciliacionCuadro,
 } from '@/modules/plan-convalidacion/types/convalidacion';
 import { roundTo } from './convalidacionEngine';
 
@@ -69,7 +70,8 @@ export function obtenerCorteDefinitivoCorrelativo(
 export function calcularAprobacion(
   items: ItemContrato[],
   mesesConfig: MesConfig[],
-  mesFinal: number
+  mesFinal: number,
+  reconciliacion?: ReconciliacionCuadro
 ): ResultadoConvalidacion {
   const columnas = generarColumnasAprobacion(mesFinal);
   const corteDefinitivo = obtenerCorteDefinitivoCorrelativo(mesesConfig, mesFinal);
@@ -85,18 +87,39 @@ export function calcularAprobacion(
     const cantOrig = new Decimal(it.cantidadOriginal || 0);
     const cantNueva = new Decimal(it.cantidadNueva || 0);
 
-    const costoOrig = pu.times(cantOrig);
-    const costoNuevo = pu.times(cantNueva);
+    const esTitulo =
+      pu.isZero() && cantOrig.isZero() && cantNueva.isZero();
 
-    totalOriginalDec = totalOriginalDec.plus(costoOrig);
-    totalNuevoDec = totalNuevoDec.plus(costoNuevo);
+    if (!esTitulo) {
+      // CERO RECÁLCULO: Usar importes literales si están provistos
+      const costoOrig = it.importeOriginal !== undefined
+        ? new Decimal(it.importeOriginal)
+        : pu.times(cantOrig);
+      const costoNuevo = it.importeNuevo !== undefined
+        ? new Decimal(it.importeNuevo)
+        : pu.times(cantNueva);
 
-    if (cantNueva.greaterThan(cantOrig)) hayAdicionales = true;
-    if (cantNueva.lessThan(cantOrig)) hayDisminuciones = true;
+      totalOriginalDec = totalOriginalDec.plus(costoOrig);
+      totalNuevoDec = totalNuevoDec.plus(costoNuevo);
+
+      if (cantNueva.greaterThan(cantOrig)) hayAdicionales = true;
+      if (cantNueva.lessThan(cantOrig)) hayDisminuciones = true;
+    }
   }
 
-  const montoObraOriginal = roundTo(totalOriginalDec.toNumber(), 2);
-  const montoObraNuevo = roundTo(totalNuevoDec.toNumber(), 2);
+  // FIDELIDAD CONTABLE ESTRICTA:
+  // Si reconciliacion tiene los importes leídos literalmente del pie de Excel,
+  // esos valores mandan y NUNCA se recalculan ni pisan.
+  const montoObraOriginal =
+    reconciliacion?.leidoExcel?.importesAutorizados && reconciliacion.leidoExcel.importesAutorizados > 0
+      ? reconciliacion.leidoExcel.importesAutorizados
+      : roundTo(totalOriginalDec.toNumber(), 2);
+
+  const montoObraNuevo =
+    reconciliacion?.leidoExcel?.importesAAutorizar && reconciliacion.leidoExcel.importesAAutorizar > 0
+      ? reconciliacion.leidoExcel.importesAAutorizar
+      : roundTo(totalNuevoDec.toNumber(), 2);
+
   const diferenciaNetaMonto = roundTo(montoObraNuevo - montoObraOriginal, 2);
   const diferenciaNetaPorcentaje =
     montoObraOriginal > 0
@@ -116,19 +139,36 @@ export function calcularAprobacion(
     const esTitulo =
       pu.isZero() && cantOrig.isZero() && cantNueva.isZero();
 
-    const costoItemBasico = roundTo(pu.times(cantOrig).toNumber(), 2);
-    const costoItemModificado = roundTo(pu.times(cantNueva).toNumber(), 2);
+    // CERO RECÁLCULO: Usar importes literales si están provistos
+    const costoItemBasico = esTitulo
+      ? 0
+      : it.importeOriginal !== undefined
+      ? it.importeOriginal
+      : roundTo(pu.times(cantOrig).toNumber(), 2);
 
-    const incidenciaOriginal =
-      montoObraOriginal > 0
-        ? roundTo(new Decimal(costoItemBasico).dividedBy(montoObraOriginal).toNumber(), 6)
-        : 0;
+    const costoItemModificado = esTitulo
+      ? 0
+      : it.importeNuevo !== undefined
+      ? it.importeNuevo
+      : roundTo(pu.times(cantNueva).toNumber(), 2);
+
+    // CERO RECÁLCULO: Usar incidencias literales si están provistas
+    const incidenciaOriginal = esTitulo
+      ? 0
+      : it.incidenciaOriginal !== undefined
+      ? it.incidenciaOriginal
+      : (montoObraOriginal > 0
+          ? roundTo(new Decimal(costoItemBasico).dividedBy(montoObraOriginal).toNumber(), 6)
+          : 0);
 
     // En Aprobación: IncNueva_i = CostoItemModificado_i / MontoObraNuevo
-    const incidenciaNueva =
-      montoObraNuevo > 0
-        ? roundTo(new Decimal(costoItemModificado).dividedBy(montoObraNuevo).toNumber(), 6)
-        : 0;
+    const incidenciaNueva = esTitulo
+      ? 0
+      : it.incidenciaNueva !== undefined
+      ? it.incidenciaNueva
+      : (montoObraNuevo > 0
+          ? roundTo(new Decimal(costoItemModificado).dividedBy(montoObraNuevo).toNumber(), 6)
+          : 0);
 
     const diferenciaCantidad = roundTo(cantNueva.minus(cantOrig).toNumber(), 4);
     const diferenciaMonto = roundTo(costoItemModificado - costoItemBasico, 2);
@@ -336,6 +376,7 @@ export function calcularAprobacion(
     itemsConExceso,
     tieneAlertasFisicas: itemsConExceso.length > 0,
     cantidadItemsConAlerta: itemsConExceso.length,
+    reconciliacion,
   };
 }
 

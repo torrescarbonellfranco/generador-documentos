@@ -7,6 +7,7 @@ import {
   ResultadoConvalidacion,
   ColumnaCierreInfo,
   EscenarioCierre,
+  ReconciliacionCuadro,
 } from '@/modules/plan-convalidacion/types/convalidacion';
 
 // Configurar precisión de Decimal
@@ -110,7 +111,8 @@ export function generarColumnasCierre(
 export function calcularConvalidacion(
   items: ItemContrato[],
   mesesConfig: MesConfig[],
-  mesFinal: number
+  mesFinal: number,
+  reconciliacion?: ReconciliacionCuadro
 ): ResultadoConvalidacion {
   // 1. Detección de Totales Globales
   let totalOriginalDec = new Decimal(0);
@@ -125,8 +127,16 @@ export function calcularConvalidacion(
 
     const esTitulo = esFilaTitulo(it);
     if (!esTitulo) {
-      totalOriginalDec = totalOriginalDec.plus(pu.times(h));
-      totalNuevoDec = totalNuevoDec.plus(pu.times(cv));
+      // CERO RECÁLCULO: Usar importes literales si están provistos en el ítem
+      const impOrig = it.importeOriginal !== undefined
+        ? new Decimal(it.importeOriginal)
+        : pu.times(h);
+      const impNuevo = it.importeNuevo !== undefined
+        ? new Decimal(it.importeNuevo)
+        : pu.times(cv);
+
+      totalOriginalDec = totalOriginalDec.plus(impOrig);
+      totalNuevoDec = totalNuevoDec.plus(impNuevo);
 
       if (cv.greaterThan(h)) {
         hayAdicionales = true;
@@ -137,12 +147,23 @@ export function calcularConvalidacion(
     }
   }
 
-  const montoObraOriginal = roundTo(totalOriginalDec, 2);
-  const montoObraNuevo = roundTo(totalNuevoDec, 2);
-  const diferenciaNetaMonto = roundTo(totalNuevoDec.minus(totalOriginalDec), 2);
+  // FIDELIDAD CONTABLE ESTRICTA:
+  // Si reconciliacion tiene los importes leídos literalmente del pie de Excel,
+  // esos valores mandan y NUNCA se recalculan ni pisan.
+  const montoObraOriginal =
+    reconciliacion?.leidoExcel?.importesAutorizados && reconciliacion.leidoExcel.importesAutorizados > 0
+      ? reconciliacion.leidoExcel.importesAutorizados
+      : roundTo(totalOriginalDec, 2);
+
+  const montoObraNuevo =
+    reconciliacion?.leidoExcel?.importesAAutorizar && reconciliacion.leidoExcel.importesAAutorizar > 0
+      ? reconciliacion.leidoExcel.importesAAutorizar
+      : roundTo(totalNuevoDec, 2);
+
+  const diferenciaNetaMonto = roundTo(new Decimal(montoObraNuevo).minus(montoObraOriginal), 2);
   const diferenciaNetaPorcentaje =
     montoObraOriginal > 0
-      ? roundTo(totalNuevoDec.minus(totalOriginalDec).dividedBy(totalOriginalDec), 6)
+      ? roundTo(new Decimal(diferenciaNetaMonto).dividedBy(montoObraOriginal), 6)
       : 0;
 
   // 2. Determinar Escenario de Cierre
@@ -180,15 +201,31 @@ export function calcularConvalidacion(
     const h = new Decimal(it.cantidadOriginal || 0);
     const cv = new Decimal(it.cantidadNueva || 0);
 
-    const costoItemBasico = roundTo(pu.times(h), 2);
-    const costoItemModificado = roundTo(pu.times(cv), 2);
+    // CERO RECÁLCULO: Usar importes literales si están provistos en el ítem
+    const costoItemBasico = esTitulo
+      ? 0
+      : it.importeOriginal !== undefined
+      ? it.importeOriginal
+      : roundTo(pu.times(h), 2);
 
-    const incidenciaOriginal =
-      montoObraOriginal > 0 ? roundTo(new Decimal(costoItemBasico).dividedBy(montoObraOriginal), 6) : 0;
-    const incidenciaNueva =
-      montoObraOriginal > 0
-        ? roundTo(new Decimal(costoItemModificado).dividedBy(montoObraOriginal), 6)
-        : 0;
+    const costoItemModificado = esTitulo
+      ? 0
+      : it.importeNuevo !== undefined
+      ? it.importeNuevo
+      : roundTo(pu.times(cv), 2);
+
+    // CERO RECÁLCULO: Usar incidencias literales si están provistas
+    const incidenciaOriginal = esTitulo
+      ? 0
+      : it.incidenciaOriginal !== undefined
+      ? it.incidenciaOriginal
+      : (montoObraOriginal > 0 ? roundTo(new Decimal(costoItemBasico).dividedBy(montoObraOriginal), 6) : 0);
+
+    const incidenciaNueva = esTitulo
+      ? 0
+      : it.incidenciaNueva !== undefined
+      ? it.incidenciaNueva
+      : (montoObraOriginal > 0 ? roundTo(new Decimal(costoItemModificado).dividedBy(montoObraOriginal), 6) : 0);
 
     let tipoAlteracion: ItemCalculado['tipoAlteracion'] = 'sin_cambio';
     if (esTitulo) {
@@ -359,20 +396,19 @@ export function calcularConvalidacion(
           : 0;
     } else {
       // Meses Provisorios (Método Municipal Neuquén: % -> $):
-      // 1. Incidencia Original exacta: IncOrig_i = CostoItemBasico_i / MontoObraOriginal (0 si H_i = 0)
+      // 1. Incidencia Original exacta del ítem (IncOrig_i)
       // 2. Avance mensual del ítem s/ original: p_{i,m} = q_{i,m} / H_i (0 si H_i = 0)
       // 3. PorcMensual = ROUND(SUM(p_{i,m} * IncOrig_i), 6)
       // 4. MontoMensual = ROUND(PorcMensual * MontoObraOriginal, 2)
       let sumPorcIncDec = new Decimal(0);
       if (montoObraOriginal > 0) {
-        for (const it of items) {
-          if (!esFilaTitulo(it)) {
-            const h = new Decimal(it.cantidadOriginal || 0);
+        for (const calc of itemsCalculados) {
+          if (!calc.esTitulo) {
+            const h = new Decimal(calc.item.cantidadOriginal || 0);
             if (h.greaterThan(0)) {
-              const pu = new Decimal(it.precioUnitario || 0);
-              const q = new Decimal(it.avancesPorColumna?.[colId] || 0);
+              const q = new Decimal(calc.item.avancesPorColumna?.[colId] || 0);
               const p_im = q.dividedBy(h);
-              const incOrig_i = pu.times(h).dividedBy(montoObraOriginal);
+              const incOrig_i = new Decimal(calc.incidenciaOriginal);
               sumPorcIncDec = sumPorcIncDec.plus(p_im.times(incOrig_i));
             }
           }
@@ -492,19 +528,29 @@ export function calcularConvalidacion(
     const colOrigId = `mes_${mesFinal}_orig`;
     const colAdicId = `mes_${mesFinal}_adic`;
 
-    // SUMAPRODUCTO exacto de cantidades ejecutadas de obra original por precio unitario
+    // SUMAPRODUCTO exacto de cantidades ejecutadas de obra original
     // (acotadas a min(H_i, CV_i) para no computar adicionales en la columna de obra original)
     let sumaProductoOrigDec = new Decimal(0);
     for (const it of itemsCalculados) {
       if (!it.esTitulo) {
-        const pu = new Decimal(it.item.precioUnitario || 0);
-        const topeOrig = Decimal.min(
-          it.item.cantidadOriginal || 0,
-          it.item.cantidadNueva || 0
-        );
+        const h = new Decimal(it.item.cantidadOriginal || 0);
+        const cv = new Decimal(it.item.cantidadNueva || 0);
+        const topeOrig = Decimal.min(h, cv);
         // Cantidad física acumulada de obra original (hasta mesFinal_orig)
         const cantAcumOrig = Decimal.min(it.cantidadEjecutadaOriginal, topeOrig);
-        sumaProductoOrigDec = sumaProductoOrigDec.plus(pu.times(cantAcumOrig));
+
+        if (cantAcumOrig.greaterThan(0)) {
+          if (cantAcumOrig.equals(h)) {
+            // Cierre exacto de contrato original: usar costoItemBasico literal
+            sumaProductoOrigDec = sumaProductoOrigDec.plus(it.costoItemBasico);
+          } else if (cantAcumOrig.equals(cv) && cv.lessThan(h)) {
+            // Cierre exacto de ítem disminuido: usar costoItemModificado literal
+            sumaProductoOrigDec = sumaProductoOrigDec.plus(it.costoItemModificado);
+          } else {
+            const pu = new Decimal(it.item.precioUnitario || 0);
+            sumaProductoOrigDec = sumaProductoOrigDec.plus(pu.times(cantAcumOrig));
+          }
+        }
       }
     }
 
@@ -584,6 +630,7 @@ export function calcularConvalidacion(
     itemsConExceso,
     tieneAlertasFisicas,
     cantidadItemsConAlerta,
+    reconciliacion,
   };
 }
 

@@ -102,12 +102,14 @@ export function guardarPlan(plan: PlanConvalidacionState): void {
           ? calcularAprobacion(
               plan.items,
               plan.mesesConfig || [],
-              plan.obra?.mesFinal || 6
+              plan.obra?.mesFinal || 6,
+              plan.reconciliacion
             )
           : calcularConvalidacion(
               plan.items,
               plan.mesesConfig || [],
-              plan.obra?.mesFinal || 6
+              plan.obra?.mesFinal || 6,
+              plan.reconciliacion
             );
         montoOrig = res.montoObraOriginal;
         montoNuev = res.montoObraNuevo;

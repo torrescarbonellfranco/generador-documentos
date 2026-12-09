@@ -171,10 +171,10 @@ export function PlanConvalidacionApp({
   // Cálculo en tiempo real según el régimen activo
   const resultado = useMemo(() => {
     if (regimen === 'aprobacion') {
-      return calcularAprobacion(items, mesesConfig, obra.mesFinal);
+      return calcularAprobacion(items, mesesConfig, obra.mesFinal, reconciliacion);
     }
-    return calcularConvalidacion(items, mesesConfig, obra.mesFinal);
-  }, [regimen, items, mesesConfig, obra.mesFinal]);
+    return calcularConvalidacion(items, mesesConfig, obra.mesFinal, reconciliacion);
+  }, [regimen, items, mesesConfig, obra.mesFinal, reconciliacion]);
 
   // Manejo de carga de proyectos demo
   const handleCargarDemo = (demo: DemoProject) => {
@@ -244,13 +244,17 @@ export function PlanConvalidacionApp({
   // Importar ítems desde modal de pegado
   const handleImportarItems = (
     nuevosItems: ItemContrato[],
-    modo: 'reemplazar' | 'agregar'
+    modo: 'reemplazar' | 'agregar',
+    nuevaReconciliacion?: ReconciliacionCuadro
   ) => {
     if (modo === 'reemplazar') {
       setItems(nuevosItems);
-      setReconciliacion(undefined);
+      setReconciliacion(nuevaReconciliacion);
     } else {
       setItems((prev) => [...prev, ...nuevosItems]);
+      if (nuevaReconciliacion) {
+        setReconciliacion(nuevaReconciliacion);
+      }
     }
   };
 

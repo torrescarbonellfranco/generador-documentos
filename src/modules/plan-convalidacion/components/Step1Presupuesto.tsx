@@ -27,7 +27,7 @@ import {
   ReconciliacionCuadro,
   ResultadoImportacion,
 } from '@/modules/plan-convalidacion/types/convalidacion';
-import { formatMonedaArg, formatPorcentaje } from '@/modules/plan-convalidacion/lib/convalidacionEngine';
+import { formatMonedaArg, formatPorcentaje, roundTo } from '@/modules/plan-convalidacion/lib/convalidacionEngine';
 import {
   parsearCuadroModificatorioExcel,
   generarPlantillaCuadroModificatorio,
@@ -135,10 +135,20 @@ export const Step1Presupuesto: React.FC<Step1PresupuestoProps> = ({
   ) => {
     const nuevosItems = itemsCalculados.map((ic) => {
       if (ic.item.id === id) {
-        return {
+        const itemActualizado = {
           ...ic.item,
           [field]: value,
         };
+        // Si el usuario edita explícitamente el precio o cantidad, sincronizamos importes
+        if (field === 'precioUnitario') {
+          itemActualizado.importeOriginal = roundTo(value * (itemActualizado.cantidadOriginal || 0), 2);
+          itemActualizado.importeNuevo = roundTo(value * (itemActualizado.cantidadNueva || 0), 2);
+        } else if (field === 'cantidadOriginal') {
+          itemActualizado.importeOriginal = roundTo((itemActualizado.precioUnitario || 0) * value, 2);
+        } else if (field === 'cantidadNueva') {
+          itemActualizado.importeNuevo = roundTo((itemActualizado.precioUnitario || 0) * value, 2);
+        }
+        return itemActualizado;
       }
       return ic.item;
     });
@@ -741,7 +751,20 @@ export const Step1Presupuesto: React.FC<Step1PresupuestoProps> = ({
 
                     {/* Total Original ($) */}
                     <td className="py-1.5 px-3 text-right font-mono font-medium text-slate-700 bg-blue-50/20">
-                      {!isTitle ? formatMonedaArg(calc.costoItemBasico) : '-'}
+                      {!isTitle ? (
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={it.importeOriginal !== undefined ? it.importeOriginal : calc.costoItemBasico}
+                          onChange={(e) =>
+                            handleChangeCell(it.id, 'importeOriginal', parseFloat(e.target.value) || 0)
+                          }
+                          className="w-full text-right px-1.5 py-1 rounded border border-blue-200 text-xs font-mono bg-white text-slate-900 font-semibold"
+                          title="Importe Total Original oficial (literal del Cuadro Comparativo)"
+                        />
+                      ) : (
+                        <span className="text-slate-400 font-mono">-</span>
+                      )}
                     </td>
 
                     {/* Incidencia Original */}
@@ -768,7 +791,20 @@ export const Step1Presupuesto: React.FC<Step1PresupuestoProps> = ({
 
                     {/* Total Modificado ($) */}
                     <td className="py-1.5 px-3 text-right font-mono font-bold text-slate-900 bg-emerald-50/20">
-                      {!isTitle ? formatMonedaArg(calc.costoItemModificado) : '-'}
+                      {!isTitle ? (
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={it.importeNuevo !== undefined ? it.importeNuevo : calc.costoItemModificado}
+                          onChange={(e) =>
+                            handleChangeCell(it.id, 'importeNuevo', parseFloat(e.target.value) || 0)
+                          }
+                          className="w-full text-right px-2 py-1 rounded border border-emerald-300 text-xs font-mono bg-white text-emerald-950 font-bold"
+                          title="Importe Total Convalidado / Aprobado oficial (literal del Cuadro Comparativo)"
+                        />
+                      ) : (
+                        <span className="text-slate-400 font-mono">-</span>
+                      )}
                     </td>
 
                     {/* Incidencia Nueva (Criterio Convalidación: Denominador Fijo Monto Original!) */}

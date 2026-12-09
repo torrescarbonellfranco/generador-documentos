@@ -23,6 +23,7 @@ import {
   Loader2,
   CheckCircle2,
   Scale,
+  Save,
 } from "lucide-react";
 
 interface ResumenProps {
@@ -32,6 +33,8 @@ interface ResumenProps {
   onGenerar?: () => void;
   onGenerarNorma?: () => void;
   onOpenCaratula?: () => void;
+  onGuardarProyecto?: () => void;
+  isGuardando?: boolean;
 }
 
 export default function ResumenCalculosLateral({
@@ -41,6 +44,8 @@ export default function ResumenCalculosLateral({
   onGenerar,
   onGenerarNorma,
   onOpenCaratula,
+  onGuardarProyecto,
+  isGuardando = false,
 }: ResumenProps) {
   const calc = calcularValoresAdenda(data);
   const modalidadTipo =
@@ -239,7 +244,7 @@ export default function ResumenCalculosLateral({
           <div className="flex items-baseline justify-between">
             <span className="text-xs text-emerald-700">Garantía Exigible:</span>
             <span className="text-base font-extrabold text-emerald-800">
-              {calc.garantia > 0 ? formatearMoneda(calc.garantia) : "$ 0,00"}
+              {calc.garantia > 0 ? formatearMoneda(calc.garantia) : "$0,00"}
             </span>
           </div>
 
@@ -325,6 +330,28 @@ export default function ResumenCalculosLateral({
 
       {/* Botones Principales de Generación y Descarga */}
       <div className="pt-2 space-y-2.5">
+        {/* Botón Guardar Proyecto Localmente */}
+        {onGuardarProyecto && (
+          <button
+            type="button"
+            onClick={onGuardarProyecto}
+            disabled={isGuardando || isGenerating}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-slate-900 hover:bg-slate-800 text-white shadow-sm transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-75 disabled:pointer-events-none border border-slate-700"
+          >
+            {isGuardando ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                Guardando Proyecto...
+              </>
+            ) : (
+              <>
+                <Save className="w-4 h-4 text-amber-400" />
+                Guardar Proyecto
+              </>
+            )}
+          </button>
+        )}
+
         {/* Botón Proyecto de Norma Legal */}
         {onGenerarNorma && (
           <button

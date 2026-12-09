@@ -9,12 +9,16 @@ interface HeaderProps {
   onGoHome?: () => void;
   showHomeButton?: boolean;
   onLoadDemo?: () => void;
+  onOpenHistorial?: () => void;
+  totalGuardados?: number;
 }
 
 export default function HeaderInstitucional({
   onGoHome,
   showHomeButton = false,
   onLoadDemo,
+  onOpenHistorial,
+  totalGuardados = 0,
 }: HeaderProps) {
   const { logout } = useAuth();
   const [imgError, setImgError] = useState(false);
@@ -87,6 +91,23 @@ export default function HeaderInstitucional({
             >
               <Sparkles className="w-3.5 h-3.5 text-[#00B4D8]" />
               <span className="hidden sm:inline">Cargar</span> Demo
+            </button>
+          )}
+
+          {onOpenHistorial && (
+            <button
+              type="button"
+              onClick={onOpenHistorial}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer shadow-xs border border-slate-700"
+              title="Ver proyectos guardados en el almacenamiento local"
+            >
+              <Building className="w-3.5 h-3.5 text-amber-400" />
+              <span>Proyectos Guardados</span>
+              {totalGuardados > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[#0038A8] text-[10px] font-black text-white">
+                  {totalGuardados}
+                </span>
+              )}
             </button>
           )}
 

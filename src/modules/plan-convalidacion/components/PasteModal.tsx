@@ -2,12 +2,16 @@
 
 import React, { useState } from 'react';
 import { Clipboard, Check, X, AlertCircle, FileText } from 'lucide-react';
-import { ItemContrato } from '@/modules/plan-convalidacion/types/convalidacion';
+import { ItemContrato, ReconciliacionCuadro } from '@/modules/plan-convalidacion/types/convalidacion';
 
 interface PasteModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onImportarItems: (items: ItemContrato[], modo: 'reemplazar' | 'agregar') => void;
+  onImportarItems: (
+    items: ItemContrato[],
+    modo: 'reemplazar' | 'agregar',
+    reconciliacion?: ReconciliacionCuadro
+  ) => void;
 }
 
 export const PasteModal: React.FC<PasteModalProps> = ({
@@ -18,6 +22,7 @@ export const PasteModal: React.FC<PasteModalProps> = ({
   const [textoPegado, setTextoPegado] = useState('');
   const [modo, setModo] = useState<'reemplazar' | 'agregar'>('reemplazar');
   const [itemsParseados, setItemsParseados] = useState<ItemContrato[]>([]);
+  const [reconciliacionDetectada, setReconciliacionDetectada] = useState<ReconciliacionCuadro | undefined>(undefined);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -25,6 +30,7 @@ export const PasteModal: React.FC<PasteModalProps> = ({
   const parsearTexto = (raw: string) => {
     setTextoPegado(raw);
     setErrorMsg(null);
+    setReconciliacionDetectada(undefined);
     if (!raw.trim()) {
       setItemsParseados([]);
       return;
@@ -33,9 +39,27 @@ export const PasteModal: React.FC<PasteModalProps> = ({
     try {
       const lines = raw.trim().split(/\r?\n/);
       const items: ItemContrato[] = [];
+      const leidoExcel: ReconciliacionCuadro['leidoExcel'] = {};
+
+      const parseNum = (str: string | undefined): number => {
+        if (!str) return 0;
+        let clean = str.replace(/[()$]/g, '').replace(/\s/g, '').trim();
+        if (clean.includes(',') && clean.includes('.')) {
+          const ultimoPunto = clean.lastIndexOf('.');
+          const ultimaComa = clean.lastIndexOf(',');
+          if (ultimaComa > ultimoPunto) {
+            clean = clean.replace(/\./g, '').replace(',', '.');
+          } else {
+            clean = clean.replace(/,/g, '');
+          }
+        } else if (clean.includes(',')) {
+          clean = clean.replace(',', '.');
+        }
+        const num = parseFloat(clean);
+        return isNaN(num) ? 0 : num;
+      };
 
       lines.forEach((line, idx) => {
-        // Separador tab (Excel) o coma o punto y coma
         let parts = line.split('\t');
         if (parts.length < 3 && line.includes(';')) {
           parts = line.split(';');
@@ -44,10 +68,23 @@ export const PasteModal: React.FC<PasteModalProps> = ({
         const cleanParts = parts.map((p) => p.trim());
         if (cleanParts.length === 0 || (cleanParts.length === 1 && !cleanParts[0])) return;
 
-        // Formatos típicos de Excel:
-        // Opción 1 (6 columnas): Nº | Descripción | Unidad | P.U. | Cant. Orig | Cant. Nueva
-        // Opción 2 (5 columnas): Nº | Descripción | P.U. | Cant. Orig | Cant. Nueva
-        // Opción 3 (4 columnas): Nº | Descripción | Cant. Orig | Cant. Nueva (P.U. por defecto 0)
+        const filaStr = cleanParts.join(' ').toUpperCase();
+
+        // Detección de fila de Totales Oficiales al pie del Cuadro Comparativo
+        if (
+          filaStr.includes('TOTALES') ||
+          cleanParts[0].toUpperCase() === 'TOTAL' ||
+          cleanParts[0].toUpperCase() === 'TOTALES' ||
+          cleanParts[5]?.toUpperCase() === 'TOTALES'
+        ) {
+          const valAut = parseNum(cleanParts[6]);
+          const valAAut = parseNum(cleanParts[7]);
+          if (valAut > 0 && !leidoExcel.importesAutorizados) leidoExcel.importesAutorizados = valAut;
+          if (valAAut > 0 && !leidoExcel.importesAAutorizar) leidoExcel.importesAAutorizar = valAAut;
+          if (cleanParts[9]) leidoExcel.importesDisminuciones = parseNum(cleanParts[9]);
+          if (cleanParts[11]) leidoExcel.importesAumentos = parseNum(cleanParts[11]);
+          return;
+        }
 
         let numero = '';
         let descripcion = '';
@@ -55,20 +92,14 @@ export const PasteModal: React.FC<PasteModalProps> = ({
         let precioUnitario = 0;
         let cantidadOriginal = 0;
         let cantidadNueva = 0;
-
-        const parseNum = (str: string | undefined): number => {
-          if (!str) return 0;
-          // Quitar signos $, espacios y normalizar coma decimal argentina (ej: "1.234,56" -> 1234.56)
-          let clean = str.replace(/\$/g, '').replace(/\s/g, '').trim();
-          if (clean.includes(',') && clean.includes('.')) {
-            // "1.234,56" -> punto como miles, coma como decimal
-            clean = clean.replace(/\./g, '').replace(',', '.');
-          } else if (clean.includes(',')) {
-            clean = clean.replace(',', '.');
-          }
-          const num = parseFloat(clean);
-          return isNaN(num) ? 0 : num;
-        };
+        let importeOriginal: number | undefined = undefined;
+        let importeNuevo: number | undefined = undefined;
+        let incidenciaOriginal: number | undefined = undefined;
+        let incidenciaNueva: number | undefined = undefined;
+        let cantidadDisminucion: number | undefined = undefined;
+        let importeDisminucion: number | undefined = undefined;
+        let cantidadAumento: number | undefined = undefined;
+        let importeAumento: number | undefined = undefined;
 
         if (cleanParts.length >= 6) {
           numero = cleanParts[0];
@@ -77,6 +108,32 @@ export const PasteModal: React.FC<PasteModalProps> = ({
           precioUnitario = parseNum(cleanParts[3]);
           cantidadOriginal = parseNum(cleanParts[4]);
           cantidadNueva = parseNum(cleanParts[5]);
+
+          // Si incluye columnas de importes oficiales (Col 6 y 7)
+          if (cleanParts.length >= 8) {
+            importeOriginal = parseNum(cleanParts[6]);
+            importeNuevo = parseNum(cleanParts[7]);
+          }
+
+          // Si incluye incidencias o aumentos/disminuciones
+          if (cleanParts.length >= 10) {
+            const part8 = cleanParts[8];
+            const part9 = cleanParts[9];
+            if (part8.includes('%') || part9.includes('%')) {
+              const incOrig = parseNum(part8);
+              const incNuev = parseNum(part9);
+              incidenciaOriginal = Math.abs(incOrig) > 1 ? incOrig / 100 : incOrig;
+              incidenciaNueva = Math.abs(incNuev) > 1 ? incNuev / 100 : incNuev;
+            } else {
+              cantidadDisminucion = parseNum(part8);
+              importeDisminucion = parseNum(part9);
+            }
+          }
+
+          if (cleanParts.length >= 12) {
+            cantidadAumento = parseNum(cleanParts[10]);
+            importeAumento = parseNum(cleanParts[11]);
+          }
         } else if (cleanParts.length === 5) {
           numero = cleanParts[0];
           descripcion = cleanParts[1];
@@ -94,28 +151,60 @@ export const PasteModal: React.FC<PasteModalProps> = ({
           descripcion = cleanParts.slice(1).join(' ');
         }
 
-        // Si es una fila de encabezado accidental (ej: "Nº", "DESCRIPCIÓN"), ignorar
+        // Si es una fila de encabezado accidental, ignorar
         if (
           numero.toLowerCase().includes('nº') ||
           numero.toLowerCase().includes('item') ||
-          descripcion.toLowerCase().includes('descrip')
+          descripcion.toLowerCase().includes('descrip') ||
+          filaStr.includes('PRECIO UNITARIO') ||
+          filaStr.includes('CANTIDADES PARCIALES')
         ) {
           return;
         }
+
+        const esRubro =
+          Boolean(numero) &&
+          precioUnitario === 0 &&
+          cantidadOriginal === 0 &&
+          cantidadNueva === 0;
 
         items.push({
           id: `item-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 5)}`,
           numero,
           descripcion,
-          unidad,
+          unidad: unidad || (esRubro ? '' : 'gl'),
           precioUnitario,
           cantidadOriginal,
           cantidadNueva,
+          importeOriginal: esRubro ? 0 : importeOriginal,
+          importeNuevo: esRubro ? 0 : importeNuevo,
+          incidenciaOriginal,
+          incidenciaNueva,
+          cantidadDisminucion,
+          importeDisminucion,
+          cantidadAumento,
+          importeAumento,
           avancesPorColumna: {},
         });
       });
 
       setItemsParseados(items);
+
+      if (leidoExcel.importesAutorizados || leidoExcel.importesAAutorizar) {
+        setReconciliacionDetectada({
+          leidoExcel,
+          calculadoSuma: {
+            importesAutorizados: 0,
+            importesAAutorizar: 0,
+            importesDisminuciones: 0,
+            importesAumentos: 0,
+            saldoNeto: 0,
+          },
+          reconciliado: true,
+          diferencias: [],
+          advertencias: [],
+        });
+      }
     } catch (err: any) {
       setErrorMsg('No se pudo procesar el texto: ' + (err.message || 'Formato desconocido'));
     }
@@ -123,7 +212,7 @@ export const PasteModal: React.FC<PasteModalProps> = ({
 
   const handleConfirmar = () => {
     if (itemsParseados.length === 0) return;
-    onImportarItems(itemsParseados, modo);
+    onImportarItems(itemsParseados, modo, reconciliacionDetectada);
     onClose();
   };
 

@@ -1,9 +1,9 @@
 /**
- * Formatea un número como moneda en Pesos Argentinos (ARS) con formato "$ 1.234.567,89"
+ * Formatea un número como moneda en Pesos Argentinos (ARS) con formato "$1.234.567,89" (sin espacio entre $ y cifra)
  */
 export function formatearMoneda(monto: number | null | undefined): string {
   if (monto === null || monto === undefined || isNaN(monto)) {
-    return "$ 0,00";
+    return "$0,00";
   }
 
   const num = Number(monto);
@@ -12,9 +12,9 @@ export function formatearMoneda(monto: number | null | undefined): string {
   const parts = absNum.toFixed(2).split(".");
   const entero = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   const decimal = parts[1];
-  const sign = isNegative ? "- " : "";
+  const sign = isNegative ? "-" : "";
 
-  return `${sign}$ ${entero},${decimal}`;
+  return `${sign}$${entero},${decimal}`;
 }
 
 /**
@@ -347,4 +347,87 @@ export function formatearFechaCorta(fechaStr: string | null | undefined): string
   }
   return fechaStr;
 }
+
+/**
+ * Detecta el género gramatical de la modalidad contractual y devuelve la frase
+ * con el artículo definido o contracción preposicional adecuada:
+ *
+ * Masculino ("Concurso", "Convenio", "Contrato"):
+ * - "el" / "la" -> "el [Modalidad]"
+ * - "El" / "La" -> "El [Modalidad]"
+ * - "del" / "de la" / "de" -> "del [Modalidad]"
+ * - "al" / "a la" / "a" -> "al [Modalidad]"
+ *
+ * Femenino ("Licitación", "Contratación", "Obra" u otras):
+ * - "el" / "la" -> "la [Modalidad]"
+ * - "El" / "La" -> "La [Modalidad]"
+ * - "del" / "de la" / "de" -> "de la [Modalidad]"
+ * - "al" / "a la" / "a" -> "a la [Modalidad]"
+ */
+export function formatModalidadConArticulo(
+  modalidad?: string | null,
+  tipo:
+    | "el"
+    | "del"
+    | "al"
+    | "la"
+    | "de la"
+    | "a la"
+    | "El"
+    | "La"
+    | "Del"
+    | "De la"
+    | "Al"
+    | "A la"
+    | string = "el"
+): string {
+  const mod = (modalidad || "").trim();
+  if (!mod) return "";
+
+  // Si ya comienza con artículo definido o contracción
+  if (/^(?:el|la|los|las|del|al)\s+/i.test(mod)) {
+    return mod;
+  }
+
+  // Detección de género:
+  // Masculino: Concurso, Convenio, Contrato
+  // Femenino: Licitación, Contratación, Obra
+  const esMasculino = /^(?:concurso|convenio|contrato)/i.test(mod);
+
+  const t = (tipo || "el").trim().toLowerCase();
+
+  if (t === "del" || t === "de la" || t === "de" || t === "de el") {
+    const inicioMayus = /^(?:Del|De la|De)/.test(tipo);
+    const contraccion = esMasculino ? "del" : "de la";
+    const prefijo = inicioMayus
+      ? esMasculino
+        ? "Del"
+        : "De la"
+      : contraccion;
+    return `${prefijo} ${mod}`;
+  }
+
+  if (t === "al" || t === "a la" || t === "a" || t === "a el") {
+    const inicioMayus = /^(?:Al|A la|A)/.test(tipo);
+    const contraccion = esMasculino ? "al" : "a la";
+    const prefijo = inicioMayus
+      ? esMasculino
+        ? "Al"
+        : "A la"
+      : contraccion;
+    return `${prefijo} ${mod}`;
+  }
+
+  // Tipo definido "el" / "la"
+  const inicioMayus = /^(?:El|La)/.test(tipo);
+  const art = esMasculino
+    ? inicioMayus
+      ? "El"
+      : "el"
+    : inicioMayus
+    ? "La"
+    : "la";
+  return `${art} ${mod}`;
+}
+
 

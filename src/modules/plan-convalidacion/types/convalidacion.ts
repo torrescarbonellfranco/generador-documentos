@@ -12,6 +12,8 @@ export interface ItemContrato {
   // Datos opcionales provenientes del Cuadro Modificatorio oficial (.xlsx)
   importeOriginal?: number;      // Col G: Importes Parciales -> Autoriz.
   importeNuevo?: number;         // Col H: Importes Parciales -> A Autoriz.
+  incidenciaOriginal?: number;   // % Incidencia s/ Contrato Original literal
+  incidenciaNueva?: number;      // % Incidencia s/ Contrato Modificado literal
   cantidadDisminucion?: number;  // Col I: Disminuciones -> Cantidad
   importeDisminucion?: number;   // Col J: Disminuciones -> Importe
   cantidadAumento?: number;      // Col K: Aumentos -> Cantidad

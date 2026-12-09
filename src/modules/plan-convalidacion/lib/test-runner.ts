@@ -702,6 +702,116 @@ async function testExcel3Hojas() {
   console.log('✓ Régimen Por Aprobación verificado exitosamente.\n');
 }
 
+// TEST 13: Fidelidad Contable con Cuadro Comparativo (Cero Recálculo y Propagación Exacta)
+{
+  console.log('TEST 13: Verificando Cero Recálculo de Importes y Fidelidad Contable con Cuadro Comparativo...');
+
+  const itemsConDiferenciaRedondeo: ItemContrato[] = [
+    {
+      id: 'item-1',
+      numero: '1.1',
+      descripcion: 'Ítem con redondeo interno en Excel',
+      unidad: 'gl',
+      precioUnitario: 33.33,
+      cantidadOriginal: 3,
+      cantidadNueva: 3,
+      importeOriginal: 100.00, // En Excel firmado dice 100.00, no 99.99
+      importeNuevo: 100.00,
+      incidenciaOriginal: 0.50, // 50.00%
+      incidenciaNueva: 0.40,
+      avancesPorColumna: { mes_1: 1, mes_2: 1, mes_3: 1 },
+    },
+    {
+      id: 'item-2',
+      numero: '1.2',
+      descripcion: 'Segundo ítem con redondeo en Excel',
+      unidad: 'gl',
+      precioUnitario: 66.66,
+      cantidadOriginal: 1.5,
+      cantidadNueva: 2.25,
+      importeOriginal: 100.00, // En Excel firmado dice 100.00, no 99.99
+      importeNuevo: 150.00,
+      incidenciaOriginal: 0.50, // 50.00%
+      incidenciaNueva: 0.60,
+      avancesPorColumna: { mes_1: 0.5, mes_2: 0.5, mes_3: 1.25 },
+    },
+  ];
+
+  const reconciliacionOficial = {
+    leidoExcel: {
+      importesAutorizados: 200.00,
+      importesAAutorizar: 250.00,
+      importesDisminuciones: 0,
+      importesAumentos: 50.00,
+      saldoNeto: 50.00,
+    },
+    calculadoSuma: {
+      importesAutorizados: 200.00,
+      importesAAutorizar: 250.00,
+      importesDisminuciones: 0,
+      importesAumentos: 50.00,
+      saldoNeto: 50.00,
+    },
+    reconciliado: true,
+    diferencias: [],
+    advertencias: [],
+  };
+
+  const mesesCfg: MesConfig[] = [
+    { mesNumero: 1, estado: 'provisorio' },
+    { mesNumero: 2, estado: 'provisorio' },
+    { mesNumero: 3, estado: 'provisorio' },
+  ];
+
+  // Convalidación
+  const resConv = calcularConvalidacion(itemsConDiferenciaRedondeo, mesesCfg, 3, reconciliacionOficial);
+
+  console.assert(
+    resConv.montoObraOriginal === 200.00,
+    `Monto Original debe ser exactamente 200.00 (fue ${resConv.montoObraOriginal})`
+  );
+  console.assert(
+    resConv.montoObraNuevo === 250.00,
+    `Monto Nuevo debe ser exactamente 250.00 (fue ${resConv.montoObraNuevo})`
+  );
+  console.assert(
+    resConv.itemsCalculados[0].costoItemBasico === 100.00,
+    `Costo básico ítem 1 debe ser literal 100.00 y no 99.99 (fue ${resConv.itemsCalculados[0].costoItemBasico})`
+  );
+  console.assert(
+    resConv.itemsCalculados[0].incidenciaOriginal === 0.50,
+    `Incidencia Original ítem 1 debe ser literal 0.50 (fue ${resConv.itemsCalculados[0].incidenciaOriginal})`
+  );
+
+  const ultCurvaConv = resConv.curva[resConv.curva.length - 1];
+  console.assert(
+    ultCurvaConv.montoAcumulado === 250.00,
+    `El cierre del Paso 2 debe coincidir al centavo exacto con 250.00 (fue ${ultCurvaConv.montoAcumulado})`
+  );
+
+  // Aprobación
+  const resAp = calcularAprobacion(itemsConDiferenciaRedondeo, mesesCfg, 3, reconciliacionOficial);
+  console.assert(
+    resAp.montoObraOriginal === 200.00,
+    `Aprobación: Monto Original debe ser 200.00 (fue ${resAp.montoObraOriginal})`
+  );
+  console.assert(
+    resAp.montoObraNuevo === 250.00,
+    `Aprobación: Monto Nuevo debe ser 250.00 (fue ${resAp.montoObraNuevo})`
+  );
+  const ultCurvaAp = resAp.curva[resAp.curva.length - 1];
+  console.assert(
+    ultCurvaAp.montoAcumulado === 250.00,
+    `Aprobación: Cierre de curva debe ser 250.00 exactos (fue ${ultCurvaAp.montoAcumulado})`
+  );
+  console.assert(
+    ultCurvaAp.porcentajeAcumulado === 1.0,
+    `Aprobación: Cierre de porcentaje debe ser 100.00% exacto (fue ${ultCurvaAp.porcentajeAcumulado})`
+  );
+
+  console.log('✓ Cero recálculo de importes y propagación exacta al Paso 2 verificados exitosamente.\n');
+}
+
 // TEST 12: Exportador Oficial Excel Por Aprobación (3 pestañas con fórmulas vivas)
 async function testExcelAprobacion3Hojas() {
   console.log('TEST 12: Verificando Exportador Oficial Excel Por Aprobación (3 pestañas)...');

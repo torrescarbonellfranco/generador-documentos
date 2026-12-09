@@ -1442,6 +1442,67 @@ export default function Step3Formulario({
               }
             />
           </div>
+
+          {/* Selector de Subsecretaría que dio conformidad en el expediente */}
+          <div className="bg-slate-50/70 p-4 rounded-xl border border-slate-200 space-y-2">
+            <label className="block text-xs font-bold text-slate-700">
+              Subsecretaría interviniente que otorgó conformidad (Considerando de Inspección):
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <label
+                className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
+                  (data.subsecretariaConformidad || "actual") === "actual"
+                    ? "bg-blue-50/70 border-[#0038A8] text-[#0B1938] shadow-xs ring-1 ring-[#0038A8]/20"
+                    : "bg-white border-slate-200 text-slate-600 hover:border-slate-300"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="subsecretariaConformidad"
+                  value="actual"
+                  checked={(data.subsecretariaConformidad || "actual") === "actual"}
+                  onChange={() => onChange({ subsecretariaConformidad: "actual" })}
+                  className="mt-0.5 text-[#0038A8] focus:ring-[#0038A8]"
+                />
+                <div className="space-y-0.5 text-xs">
+                  <span className="font-bold block text-slate-800">
+                    Opción A: Actual (Por defecto)
+                  </span>
+                  <span className="text-[11px] text-slate-500 block leading-relaxed">
+                    Subsecretaría de Planificación y Elaboración de Proyectos
+                  </span>
+                </div>
+              </label>
+
+              <label
+                className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
+                  data.subsecretariaConformidad === "historica"
+                    ? "bg-blue-50/70 border-[#0038A8] text-[#0B1938] shadow-xs ring-1 ring-[#0038A8]/20"
+                    : "bg-white border-slate-200 text-slate-600 hover:border-slate-300"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="subsecretariaConformidad"
+                  value="historica"
+                  checked={data.subsecretariaConformidad === "historica"}
+                  onChange={() => onChange({ subsecretariaConformidad: "historica" })}
+                  className="mt-0.5 text-[#0038A8] focus:ring-[#0038A8]"
+                />
+                <div className="space-y-0.5 text-xs">
+                  <span className="font-bold block text-slate-800">
+                    Opción B: Histórica (Expedientes anteriores)
+                  </span>
+                  <span className="text-[11px] text-slate-500 block leading-relaxed">
+                    entonces Subsecretaría de Infraestructura y Mantenimiento
+                  </span>
+                </div>
+              </label>
+            </div>
+            <p className="text-[11px] text-slate-500 italic pt-1">
+              Se inserta en el considerando: &ldquo;Que la Dirección General de Inspecciones, con la conformidad de la {(data.subsecretariaConformidad || "actual") === "actual" ? "Subsecretaría de Planificación y Elaboración de Proyectos" : "entonces Subsecretaría de Infraestructura y Mantenimiento"}, informó la necesidad de gestionar una alteración contractual para la obra mencionada;&rdquo;
+            </p>
+          </div>
         </div>
 
         {/* SECCIÓN 3: COMUNICACIONES DE OBRA (NOTAS DE PEDIDO Y ÓRDENES DE SERVICIO) */}

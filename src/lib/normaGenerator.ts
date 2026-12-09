@@ -14,6 +14,7 @@ import {
   removerParrafoComputo,
   PARRAFO_COMPUTO_OFICIAL,
   generarConsiderandoAlteracionMontos,
+  formatModalidadConArticulo,
 } from "./adendaGenerator";
 import {
   TipoNorma,
@@ -21,7 +22,7 @@ import {
   obtenerRutaPlantillaNorma,
 } from "./normaRules";
 
-export { generarConsiderandoAlteracionMontos };
+export { generarConsiderandoAlteracionMontos, formatModalidadConArticulo };
 
 /**
  * Articula gramaticalmente una norma legal ("el Decreto...", "la Disposición...", "la Resolución...")
@@ -102,7 +103,7 @@ export function construirTextoVisto(data: AdendaData): string {
  * Genera el párrafo de Word XML para el VISTO (interlineado 1.5, justificado, sangría de primera línea)
  */
 export function generarParrafoVistoWordXml(textoVisto: string): string {
-  return `<w:p><w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="993"/><w:jc w:val="both"/><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t xml:space="preserve">${escapeXml(textoVisto)}</w:t></w:r></w:p>`;
+  return `<w:p><w:pPr><w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="993"/><w:jc w:val="both"/><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t xml:space="preserve">${escapeXml(textoVisto)}</w:t></w:r></w:p>`;
 }
 
 /**
@@ -413,6 +414,23 @@ export async function generarYDescargarNormaLegal(
       docXml = reemplazarComunicacionesObraXml(docXml, data.comunicacionesObra);
     }
 
+    // C.1) AJUSTE DE SUBSECRETARÍA EN EL CONSIDERANDO DE INSPECCIÓN
+    // Opción A (actual - por defecto): "Subsecretaría de Planificación y Elaboración de Proyectos"
+    // Opción B (histórica): "entonces Subsecretaría de Infraestructura y Mantenimiento"
+    const subsecretariaTexto =
+      data.subsecretariaConformidad === "historica"
+        ? "entonces Subsecretaría de Infraestructura y Mantenimiento"
+        : "Subsecretaría de Planificación y Elaboración de Proyectos";
+
+    const spacer = `(\\s*(?:<\\/w:t><\\/w:r>[\\s\\S]*?<w:t[^>]*>)?\\s*)`;
+    docXml = docXml.replace(
+      new RegExp(
+        `(Que\\s+la\\s+Direcci[oó]n\\s+General\\s+de\\s+Inspecciones,\\s+con\\s+la\\s+conformidad\\s+de\\s+la\\s+)(?:entonces\\s+)?Subsecretar[ií]a\\s+de\\s+[A-Za-zÁÉÍÓÚáéíóúñÑ\\s]+?${spacer}(,\\s*inform[oó]\\s+la\\s+necesidad)`,
+        "gi"
+      ),
+      `$1${subsecretariaTexto}$2$3`
+    );
+
     // D) PÁRRAFO CONDICIONAL DE CÓMPUTO Y PRESUPUESTO
     // Si incluyeItemsNuevos es true (y no es solo ampliación de plazo): incluye el párrafo oficial
     // Si es false o ampliación de plazo: excluye por completo este considerando
@@ -432,7 +450,34 @@ export async function generarYDescargarNormaLegal(
       }
     }
 
-    docXml = homogeneizarDocumentoWordXml(docXml, true);
+    // E) PÁRRAFO EN CURSIVA DE RECUPERO DE OBRAS
+    // 1. Eliminar cualquier versión previa de Registro de Oposición o intervención de Recupero de Obras
+    docXml = docXml.replace(
+      /<w:p(?:\s[^>]*)?>(?:(?!<\/w:p>)[\s\S])*?Registro\s+de\s+Oposici[oó]n[\s\S]*?<\/w:p>/gi,
+      ""
+    );
+    docXml = docXml.replace(
+      /<w:p(?:\s[^>]*)?>(?:(?!<\/w:p>)[\s\S])*?Promoci[oó]n\s+y\s+Recupero\s+de\s+Obras[\s\S]*?<\/w:p>/gi,
+      ""
+    );
+
+    // 2. Insertar nuevo párrafo en CURSIVA exactamente después de "plan de trabajo y la curva de inversiones"
+    // y antes de la intervención de la Coordinación de Auditoria Interna
+    const PARRAFO_RECUPERO_CURSIVA =
+      `<w:p><w:pPr><w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="993"/><w:jc w:val="both"/><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:i/><w:iCs/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:i/><w:iCs/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t xml:space="preserve">Que a través de Pase N° ……….. tomó intervención la Dirección de Administración, Promoción y Recupero de Obras en el ámbito de su competencia;</w:t></w:r></w:p>`;
+
+    const planRegex =
+      /<w:p(?:\s[^>]*)?>(?:(?!<\/w:p>)[\s\S])*?plan\s+de\s+trabajo\s+y\s+la\s+curva\s+de\s+inversiones\s+reflejando\s+las\s+variaciones\s+tramitadas[\s\S]*?<\/w:p>/i;
+    const planMatch = planRegex.exec(docXml);
+    if (planMatch) {
+      const insertIdx = planMatch.index + planMatch[0].length;
+      docXml =
+        docXml.slice(0, insertIdx) +
+        PARRAFO_RECUPERO_CURSIVA +
+        docXml.slice(insertIdx);
+    }
+
+    docXml = homogeneizarDocumentoWordXml(docXml, true, data);
     docXml = aplicarNegritasDatosClave(docXml, data, calc);
     zip.file("word/document.xml", docXml);
   }

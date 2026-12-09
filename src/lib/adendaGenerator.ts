@@ -8,7 +8,10 @@ import {
   formatearFechaTexto,
   sumarDias,
   calcularVtoOriginal,
+  formatModalidadConArticulo,
 } from "./formatters";
+
+export { formatModalidadConArticulo };
 
 export type TipoAlteracion =
   | "Ampliación de Plazo"
@@ -36,7 +39,7 @@ export const OPCIONES_REPRESENTANTE_MUNICIPAL: OpcionRepresentanteMunicipal[] = 
   {
     id: "alejandro",
     nombreCorto:
-      "Ing. Alejandro Abel Nicola (Secretario de Infraestructura y Planeamiento)",
+      "Ing. Alejandro Abel Nicola (Secretario de Infraestructura y Planeamiento Urbano)",
     textoLegal:
       "el SECRETARIO DE INFRAESTRUCTURA Y PLANEAMIENTO URBANO, ING. ALEJANDRO ABEL NICOLA, D.N.I. N° 16.076.122, designado mediante Decreto N° 0005/23",
   },
@@ -276,6 +279,7 @@ export interface AdendaData {
   // Nuevas opciones condicionales y comunicaciones
   incluyeItemsNuevos?: boolean;
   comunicacionesObra?: ComunicacionObra[];
+  subsecretariaConformidad?: "actual" | "historica"; // Opción A (actual) u Opción B (histórica)
 }
 
 // Mapeo del nombre de archivo de plantilla docx
@@ -864,6 +868,9 @@ export function prepararDatosReporte(data: AdendaData, esNorma: boolean = false)
     Fecha_Contrato: formatearFechaTexto(data.fechaContrato),
     Norma_Adj: normaAdjCompleta,
     Modalidad: modalidadCompleta,
+    Modalidad_Articulada: formatModalidadConArticulo(modalidadCompleta, "el"),
+    Modalidad_Del: formatModalidadConArticulo(modalidadCompleta, "del"),
+    Modalidad_Al: formatModalidadConArticulo(modalidadCompleta, "al"),
     A_Partir_de: data.aPartirDe || "Acta de Replanteo",
 
     // Datos originales
@@ -1143,18 +1150,20 @@ export function aplicarNegritasAParrafo(pXml: string, targetsRegex: RegExp[]): s
 
   if (!fullText) return pXml;
 
-  const shouldBeBold = new Array(fullText.length).fill(false);
-
-  // Conservar negritas preexistentes en la plantilla
-  for (const item of runRanges) {
-    if (item.run.type === "run" && item.run.isBold) {
-      for (let i = item.start; i < item.end; i++) {
-        shouldBeBold[i] = true;
-      }
-    }
+  // Limpiar negrita heredada a nivel de párrafo (pPr) para garantizar control estricto
+  let pPrClean = parsed.pPr;
+  if (pPrClean) {
+    pPrClean = pPrClean
+      .replace(/<w:b(?:\s[^>]*)?\/>/g, "")
+      .replace(/<w:bCs(?:\s[^>]*)?\/>/g, "")
+      .replace(/<w:b(?:\s[^>]*)?>[\s\S]*?<\/w:b>/g, "")
+      .replace(/<w:bCs(?:\s[^>]*)?>[\s\S]*?<\/w:bCs>/g, "");
   }
 
-  // Marcar coincidencias de datos clave para formatear en negrita
+  // ÚNICAMENTE los elementos que coincidan con targetsRegex tendrán bold: true
+  // Se eliminan por completo las negritas genéricas preexistentes de la plantilla
+  const shouldBeBold = new Array(fullText.length).fill(false);
+
   for (const re of targetsRegex) {
     let m: RegExpExecArray | null;
     const regex = new RegExp(re.source, re.flags);
@@ -1188,21 +1197,29 @@ export function aplicarNegritasAParrafo(pXml: string, targetsRegex: RegExp[]): s
       }
 
       const segText = fullText.slice(segStart, segEnd);
-      let rPrToUse = r.rPr;
+      let rPrToUse = r.rPr || "";
+
+      // Limpiar etiquetas de negrita existentes en rPr
+      rPrToUse = rPrToUse
+        .replace(/<w:b(?:\s[^>]*)?\/>/g, "")
+        .replace(/<w:bCs(?:\s[^>]*)?\/>/g, "")
+        .replace(/<w:b(?:\s[^>]*)?>[\s\S]*?<\/w:b>/g, "")
+        .replace(/<w:bCs(?:\s[^>]*)?>[\s\S]*?<\/w:bCs>/g, "");
 
       if (boldVal) {
         if (r.hasRPr) {
-          if (!/<w:b(?:\s|\/|>)/.test(rPrToUse)) {
-            rPrToUse = "<w:b/><w:bCs/>" + rPrToUse;
-          } else if (/<w:b\s+[^>]*w:val="(?:0|false|none)"/i.test(rPrToUse)) {
-            rPrToUse = rPrToUse.replace(
-              /<w:b\s+[^>]*w:val="(?:0|false|none)"/i,
-              "<w:b/><w:bCs/>"
-            );
-          }
+          rPrToUse = "<w:b/><w:bCs/>" + rPrToUse;
         } else {
           rPrToUse =
             "<w:rFonts w:ascii=\"Aptos\" w:eastAsia=\"Aptos\" w:hAnsi=\"Aptos\" w:cs=\"Times New Roman\"/><w:b/><w:bCs/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/>";
+        }
+      } else {
+        // Todo el resto en fuente normal (bold: false)
+        if (r.hasRPr) {
+          rPrToUse = "<w:b w:val=\"0\"/><w:bCs w:val=\"0\"/>" + rPrToUse;
+        } else {
+          rPrToUse =
+            "<w:rFonts w:ascii=\"Aptos\" w:eastAsia=\"Aptos\" w:hAnsi=\"Aptos\" w:cs=\"Times New Roman\"/><w:b w:val=\"0\"/><w:bCs w:val=\"0\"/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/>";
         }
       }
 
@@ -1214,75 +1231,166 @@ export function aplicarNegritasAParrafo(pXml: string, targetsRegex: RegExp[]): s
 
   const pTagMatch = pXml.match(/^<w:p(?:\s[^>]*)?>/);
   const pOpen = pTagMatch ? pTagMatch[0] : "<w:p>";
-  return `${pOpen}${parsed.pPr}${newBody}</w:p>`;
+  return `${pOpen}${pPrClean}${newBody}</w:p>`;
+}
+
+export function makeWordBoundaryRegex(text: string): RegExp {
+  const trimmed = text.trim();
+  const escaped = escapeRegex(trimmed);
+  const startWord = /^[\w\d]/.test(trimmed) ? "\\b" : "";
+  const endWord = /[\w\d]$/.test(trimmed) ? "\\b" : "";
+  return new RegExp(`${startWord}${escaped}${endWord}`, "gi");
 }
 
 /**
- * Construye la lista de expresiones regulares para identificar y formatear en negrita
- * los datos clave requeridos en el documento Word (.docx)
+ * Construye la lista de expresiones regulares para aplicar formato Negrita (bold: true)
+ * ÚNICAMENTE a los siguientes elementos exactos:
+ * 1. La palabra inicial PROYECTO (ej. PROYECTO DE DECRETO / RESOLUCIÓN / ADENDA)
+ * 2. La palabra VISTO:
+ * 3. La palabra CONSIDERANDO:
+ * 4. Todos los importes, cantidades, plazos y porcentajes expresados en letras y en números
+ * 5. El nombre oficial de la Obra cada vez que se mencione
+ * 6. La mención MUNICIPALIDAD DE NEUQUÉN (o Municipalidad de Neuquén)
+ * 7. El nombre de la Empresa Contratista
+ * 8. La fórmula resolutiva completa: POR ELLO: EL INTENDENTE MUNICIPAL DE LA CIUDAD DE NEUQUÉN DECRETA: (o autoridad en Resolución)
+ * 9. Cada encabezado de artículo y su verbo dispositivo inicial en mayúsculas (ej. ARTÍCULO 1°).- APRUÉBASE)
+ * 10. La leyenda final ES COPIA.
+ *
+ * Todo el resto del texto del documento se renderiza en fuente normal (bold: false).
  */
 export function construirTargetsNegrita(data: AdendaData, calc?: any): RegExp[] {
   const targets: RegExp[] = [];
 
-  // 1. Nombre de la Obra
+  // 1. Títulos y subtítulos: PROYECTO y ADENDA AL CONTRATO DE OBRA PÚBLICA
+  targets.push(/\bPROYECTO(?:\s+DE\s+[A-ZÁÉÍÓÚÑ]+(?:\s+[A-ZÁÉÍÓÚÑ]+)*)?\b/g);
+  targets.push(/\bADENDA\s+AL\s+CONTRATO\s+DE\s+OBRA\s+P[UÚ]BLICA\b/g);
+
+  // 2. Palabra VISTO:
+  targets.push(/\bVISTO\s*:/g);
+
+  // 3. Palabra CONSIDERANDO:
+  targets.push(/\bCONSIDERANDO\s*:?/g);
+
+  // 4. Importes, cantidades, plazos y porcentajes en letras y en números
+  // Lista estricta de palabras de números en mayúsculas (SIN flag /i para no capturar minúsculas ni frases intermedias)
+  const PALABRAS_NUMEROS =
+    "(?:UN[OÓA]?|DOS|TRES|CUATRO|CINCO|SEIS|SIETE|OCHO|NUEVE|DIEZ|ONCE|DOCE|TRECE|CATORCE|QUINCE|DIECIS[EÉ]IS|DIECISIETE|DIECIOCHO|DIECINUEVE|VEINTE|VEINTI[UÚ]N|VEINTIUNO|VEINTID[OÓ]S|VEINTITR[EÉ]S|VEINTICUATRO|VEINTICINCO|VEINTIS[EÉ]IS|VEINTISIETE|VEINTIOCHO|VEINTINUEVE|TREINTA|CUARENTA|CINCUENTA|SESENTA|SETENTA|OCHENTA|NOVENTA|CIEN|CIENTO|DOSCIENTOS|TRESCIENTOS|CUATROCIENTOS|QUINIENTOS|SEISCIENTOS|SETECIENTOS|OCHOCIENTOS|NOVECIENTOS|MIL|MILL[OÓ]N|MILLONES|Y)";
+
+  // A) Importes completos desde la palabra PESOS hasta el cierre del paréntesis numérico ($ ...),
+  // usando [\s\S]*? para que no se corte si el importe cae en un salto de línea
+  targets.push(/\bPESOS[\s\S]*?\(\s*\$?\s*[\d\.,]+\s*\)/gi);
+  targets.push(/\$\s*[\d\.,]+/g);
+  targets.push(new RegExp(`\\bPESOS\\s+${PALABRAS_NUMEROS}(?:\\s+${PALABRAS_NUMEROS})*(?:\\s+CON\\s+${PALABRAS_NUMEROS}+)?(?=\\s*(?:\\(|$|,|\\.|\\;))`, "g"));
+
+  const montos = [
+    calc?.montoOrig,
+    calc?.montoPostVariacion,
+    calc?.modifMas,
+    calc?.modifMenos,
+    calc?.varVolPesos,
+    calc?.garantia,
+  ].filter((m) => m !== undefined && m !== null && !isNaN(Number(m)));
+
+  for (const m of montos) {
+    const mNum = Math.abs(Number(m));
+    const mFmt = formatearMoneda(mNum);
+    targets.push(new RegExp(escapeRegex(mFmt), "g"));
+    const mLtr = montoALetras(mNum, false);
+    if (mLtr) targets.push(new RegExp(escapeRegex(mLtr), "g"));
+    const mLtrPesos = montoALetras(mNum, true);
+    if (mLtrPesos) targets.push(new RegExp(escapeRegex(mLtrPesos), "g"));
+  }
+
+  // B) Plazos y cantidades: ÚNICAMENTE números en letras y en dígitos (ej. "CUARENTA Y CINCO (45)", "DOS (2)"), SIN "días corridos" ni "ejemplares"
+  targets.push(new RegExp(`\\b${PALABRAS_NUMEROS}(?:\\s+${PALABRAS_NUMEROS})*\\s*\\(\\s*\\d+\\s*\\)`, "g"));
+
+  const plazos = [calc?.plazoOrig, calc?.plazoPostVariacion, calc?.diasAmp].filter(
+    (p) => p !== undefined && p !== null && !isNaN(Number(p)) && Number(p) > 0
+  );
+  for (const p of plazos) {
+    const pNum = Number(p);
+    const pLtr = diasALetras(pNum);
+    targets.push(new RegExp(`${escapeRegex(pLtr)}\\s*\\(\\s*${pNum}\\s*\\)`, "g"));
+    targets.push(new RegExp(`\\b${escapeRegex(pLtr)}\\b`, "g"));
+  }
+
+  if (data.variacionesAnteriores && data.variacionesAnteriores.length > 0) {
+    for (const v of data.variacionesAnteriores) {
+      if (v.diasAmpliacion) {
+        const d = Number(v.diasAmpliacion);
+        const dLtr = diasALetras(d);
+        targets.push(new RegExp(`${escapeRegex(dLtr)}\\s*\\(\\s*${d}\\s*\\)`, "g"));
+        targets.push(new RegExp(`\\b${escapeRegex(dLtr)}\\b`, "g"));
+      }
+      if (v.montoAumento) {
+        const a = Number(v.montoAumento);
+        targets.push(new RegExp(escapeRegex(formatearMoneda(a)), "g"));
+        targets.push(new RegExp(escapeRegex(montoALetras(a, false)), "g"));
+      }
+      if (v.montoDisminucion) {
+        const dm = Number(v.montoDisminucion);
+        targets.push(new RegExp(escapeRegex(formatearMoneda(dm)), "g"));
+        targets.push(new RegExp(escapeRegex(montoALetras(dm, false)), "g"));
+      }
+    }
+  }
+
+  // C) Porcentajes en letras y números (ej. "CINCO POR CIENTO (5%)", "13,89%")
+  targets.push(new RegExp(`\\b${PALABRAS_NUMEROS}(?:\\s+${PALABRAS_NUMEROS})*\\s+POR\\s+CIENTO\\s*\\(\\s*\\d+(?:[\\.,]\\d+)?\\s*%\\s*\\)`, "g"));
+  targets.push(/\bCINCO\s+POR\s+CIENTO\s*\(\s*5\s*%\s*\)/g);
+  targets.push(/\b\d+(?:[\.,]\d+)?\s*%/g);
+  if (calc?.porcentajeVar !== undefined && calc?.porcentajeVar !== null) {
+    const pFmt = formatearPorcentaje(calc.porcentajeVar);
+    targets.push(new RegExp(escapeRegex(pFmt), "g"));
+  }
+
+  // 5. Nombre oficial de la Obra cada vez que se mencione
   if (data.obra?.trim()) {
-    targets.push(new RegExp(escapeRegex(data.obra.trim()), "gi"));
+    targets.push(makeWordBoundaryRegex(data.obra.trim()));
   }
 
-  // 2. Razón Social de la Empresa Contratista y su CUIT
+  // 6. Mención MUNICIPALIDAD DE NEUQUÉN (o Municipalidad de Neuquén)
+  targets.push(/\bMunicipalidad\s+de\s+Neuqu[eé]n\b/gi);
+
+  // 7. Nombre de la Empresa Contratista
   if (data.empresa?.trim()) {
-    targets.push(new RegExp(escapeRegex(data.empresa.trim()), "gi"));
+    targets.push(makeWordBoundaryRegex(data.empresa.trim()));
   }
-  if (data.cuit?.trim()) {
-    targets.push(
-      new RegExp(
-        `(?:(?:bajo\\s+el\\s+|con\\s+el\\s+)?C\\.?U\\.?I\\.?T\\.?\\s*(?:N[°ºo]?)?\\s*)?${escapeRegex(data.cuit.trim())}`,
-        "gi"
-      )
-    );
-  }
+
+  // 8. Bloque resolutivo completo:
+  // En Decreto: "Por ello:" (o "POR ELLO:"), "EL INTENDENTE MUNICIPAL DE LA CIUDAD DE NEUQUÉN", "DECRETA:"
+  // En Resolución: "Por ello:" (o "POR ELLO:"), "EL SECRETARIO DE INFRAESTRUCTURA Y PLANEAMIENTO URBANO" (o con "... DE LA MUNICIPALIDAD DE NEUQUÉN"), "RESUELVE:"
+  // NOTA: Para no afectar la comparecencia de la Adenda ("representada por el SECRETARIO..."),
+  // se matchea "Por ello:" / "POR ELLO:", las autoridades resolutivas contextualizadas, y "DECRETA:" / "RESUELVE:"
+  targets.push(/\b(?:POR\s+ELLO|Por\s+ello)\s*:/gi);
+  targets.push(/\bEL\s+INTENDENTE\s+MUNICIPAL\s+DE\s+LA\s+CIUDAD\s+DE\s+NEUQU[EÉ]N\b/gi);
   targets.push(
-    /\b(?:(?:bajo\s+el\s+|con\s+el\s+)?C\.?U\.?I\.?T\.?\s*(?:N[°ºo]?)?\s*)?\d{2}-\d{8}-\d\b/gi
+    /\bEL\s+SECRETARIO\s+DE\s+INFRAESTRUCTURA\s+Y\s+PLANEAMIENTO\s+URBANO\s+DE\s+LA\s+MUNICIPALIDAD\s+DE\s+NEUQU[EÉ]N\b/gi
+  );
+  targets.push(
+    /\bPOR\s+ELLO\s*:\s*EL\s+SECRETARIO\s+DE\s+INFRAESTRUCTURA\s+Y\s+PLANEAMIENTO\s+URBANO(?:\s+DE\s+LA\s+MUNICIPALIDAD\s+DE\s+NEUQU[EÉ]N)?\s+RESUELVE\s*:/gi
+  );
+  targets.push(/\bDECRETA\s*:/gi);
+  targets.push(/\bRESUELVE\s*:/gi);
+
+  // 9. Encabezado de cada artículo y su verbo dispositivo inicial en mayúsculas
+  targets.push(
+    /\bART[IÍ]CULO\s+\d+[\w°º\(\)\.\s-]*?(?::|\.-|\.-\)|\)\.-|\)\.|\):|\)\s*:|\s+-)\s*(?:APRU[EÉ]BASE|AUTOR[IÍ]ZASE|CONVAL[IÍ]DASE|ESTABL[EÉ]CESE|REG[IÍ]STRESE|RECON[OÓ]ZCASE|RECONOZCASE|DISP[OÓ]NESE|DISPONESE|D[EÉ]SE|DESE|NOTIF[IÍ]QUESE|NOTIFIQUESE|REM[IÍ]TASE|REMITASE|ARCH[IÍ]VESE|ARCHIVESE|RATIF[IÍ]CASE|RATIFICASE|RESC[IÍ]NDASE|RESCINDASE|MODIF[IÍ]CASE|MODIFICASE|ADJUD[IÍ]CASE|ADJUDICASE|D[EÉ]JASE|DEJASE|F[IÍ]JASE|FIJASE|AMPL[IÍ]ASE|AMPLIASE|RED[UÚ]CESE|REDUCESE|PRORR[OÓ]GASE|PRORROGASE|INCORP[OÓ]RASE|INCORPORASE|RECH[AÁ]ZASE|RECHAZASE|REV[OÓ]CASE|REVOCASE|DESEST[IÍ]MASE|DESESTIMASE|[A-ZÁÉÍÓÚÑ]{4,}(?:SE)?)\b/g
+  );
+  targets.push(/\bART[IÍ]CULO\s+\d+[\w°º\(\)\.\s-]*?(?::|\.-|\.-\)|\)\.-|\)\.|\):|\)\s*:)/g);
+  targets.push(/\bCL[AÁ]USULA\s+[A-ZÁÉÍÓÚÑ]+:?/g);
+  targets.push(
+    /\b(?:PRIMERA|SEGUNDA|TERCERA|CUARTA|QUINTA|SEXTA|S[EÉ]PTIMA|OCTAVA|NOVENA|D[EÉ]CIMA)\s*\):?/g
   );
 
-  // 3. Montos en pesos y en letras mayúsculas
-  targets.push(/\bPESOS\s+[^()\n\r]+?\s*\(\$\s*[\d\.,]+\)/gi);
-  targets.push(/\$\s*[\d\.,]+(?:\s*\([^)]*\))?/gi);
-
-  // 4. Plazos en días y letras mayúsculas
-  targets.push(/\b[A-ZÁÉÍÓÚÑ\s]+?\s*\(\d+\)\s*días\s+corridos\b/gi);
-  targets.push(/\b\d+\s+días\s+corridos\b/gi);
-
-  // 5. Fechas de culminación / vencimiento
-  targets.push(/\b\d{1,2}\s+de\s+[a-záéíóúñ]+\s+de\s+\d{4}\b/gi);
-  if (calc?.fechaVtoNuevaCalculada) {
-    const fTexto = formatearFechaTexto(calc.fechaVtoNuevaCalculada);
-    if (fTexto) targets.push(new RegExp(escapeRegex(fTexto), "gi"));
-  }
-
-  // 6. Expediente y Alcance
-  targets.push(/\bExpediente\s+(?:OE\s*)?[\d\w-]+(?:\s*-\s*Alcance\s*[\d\w/]+)?\b/gi);
-  targets.push(/\bAlcance\s+[\d\w/]+\b/gi);
-
-  // 7. Normas legales citadas
-  targets.push(
-    /\b(?:Decreto|Resoluci[oó]n|Disposici[oó]n|Ordenanza|Ley)\s+(?:Municipal\s+)?N[°ºo]?\s*[\d\w/-]+/gi
-  );
-  targets.push(/\bNota\s+de\s+Pedido\s+N[°ºo]?\s*[\d\w/-]+/gi);
-  targets.push(/\bOrden\s+de\s+Servicio\s+N[°ºo]?\s*[\d\w/-]+/gi);
+  // 10. Leyenda final ES COPIA.
+  targets.push(/\bES\s+COPIA\.?\b/g);
 
   return targets;
 }
 
 /**
- * Formatea en negrita (bold <w:b/>) todos los datos clave en word/document.xml:
- * - Nombre de Obra
- * - Empresa y CUIT
- * - Montos en pesos y letras
- * - Plazos en días y letras
- * - Fechas de vencimiento / culminación
- * - Expediente y Alcance
- * - Normas legales citadas
+ * Formatea en negrita (bold <w:b/>) ÚNICAMENTE los elementos autorizados por la normativa institucional
  */
 export function aplicarNegritasDatosClave(
   docXml: string,
@@ -1295,12 +1403,12 @@ export function aplicarNegritasDatosClave(
 }
 
 export function generarParrafoWordXml(texto: string): string {
-  return `<w:p><w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="993"/><w:jc w:val="both"/><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t xml:space="preserve">${escapeXml(texto)}</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/><w:jc w:val="both"/><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:pPr></w:p>`;
+  return `<w:p><w:pPr><w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="993"/><w:jc w:val="both"/><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Aptos" w:hAnsi="Aptos" w:cs="Times New Roman"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t xml:space="preserve">${escapeXml(texto)}</w:t></w:r></w:p>`;
 }
 
 /**
  * Aplica el estilo oficial municipal de sangría de primera línea de 1,75 cm (993 twips),
- * alineación justificada (both) e interlineado 1.5 (360 twips) a un párrafo de Word XML.
+ * alineación justificada (both) y espaciado uniforme: after 240 (1 línea libre) e interlineado 1.5 (360 twips) a un párrafo de Word XML.
  */
 export function aplicarEstiloOficialAParrafo(pXml: string): string {
   const match = pXml.match(/<w:pPr>([\s\S]*?)<\/w:pPr>/);
@@ -1320,20 +1428,20 @@ export function aplicarEstiloOficialAParrafo(pXml: string): string {
     } else {
       inner = `<w:jc w:val="both"/>` + inner;
     }
-    // w:spacing interlineado 1.5 (360)
+    // w:spacing uniforme { before: 0, after: 240, line: 360 }
     if (/<w:spacing[^>]*\/>/.test(inner)) {
       inner = inner.replace(
         /<w:spacing[^>]*\/>/,
-        `<w:spacing w:after="0" w:line="360" w:lineRule="auto"/>`
+        `<w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/>`
       );
     } else {
-      inner = `<w:spacing w:after="0" w:line="360" w:lineRule="auto"/>` + inner;
+      inner = `<w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/>` + inner;
     }
     return pXml.replace(/<w:pPr>[\s\S]*?<\/w:pPr>/, `<w:pPr>${inner}</w:pPr>`);
   } else {
     return pXml.replace(
       /(<w:p(?:\s[^>]*)?>)/,
-      `$1<w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="993"/><w:jc w:val="both"/></w:pPr>`
+      `$1<w:pPr><w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/><w:ind w:firstLine="993"/><w:jc w:val="both"/></w:pPr>`
     );
   }
 }
@@ -1383,13 +1491,132 @@ export function limpiarCamposMailMerge(xml: string): string {
 }
 
 /**
- * Homogeneiza integralmente el documento XML asegurando:
- * 1. Sangría oficial de 1,75 cm (993 twips) y texto justificado en todos los párrafos de VISTO y CONSIDERANDO.
- * 2. Técnica legislativa estricta en puntuación (; para considerandos, : para el último considerando de normas, ; y para el VISTO).
- * 3. Eliminación de campos residuales de correspondencia.
+ * Corrige la concordancia gramatical del artículo o contracción (el/del/al vs la/de la/a la)
+ * según el género de la modalidad de contratación en el XML de Word
  */
-export function homogeneizarDocumentoWordXml(docXml: string, esNorma: boolean): string {
+export function corregirConcordanciaModalidadXml(xml: string, modalidad: string): string {
+  const mod = (modalidad || "").trim();
+  if (!mod) return xml;
+
+  const esMasculino = /^(?:concurso|convenio|contrato)/i.test(mod);
+  const modEsc = escapeRegex(mod);
+
+  // Espaciador opcional para texto dividido entre runs o etiquetas de Word
+  const spacer = `(\\s*(?:<\\/w:t><\\/w:r>[\\s\\S]*?<w:t[^>]*>)?\\s*)`;
+
+  if (esMasculino) {
+    xml = xml.replace(
+      new RegExp(`(en\\s+el\\s+marco\\s+)de\\s+la${spacer}(${modEsc})`, "gi"),
+      "$1del$2$3"
+    );
+    xml = xml.replace(
+      new RegExp(`(se\\s+adjudic[oó]\\s+)la${spacer}(${modEsc})`, "gi"),
+      "$1el$2$3"
+    );
+    xml = xml.replace(
+      new RegExp(`\\bde\\s+la${spacer}(${modEsc})`, "gi"),
+      "del$1$2"
+    );
+    xml = xml.replace(
+      new RegExp(`\\ba\\s+la${spacer}(${modEsc})`, "gi"),
+      "al$1$2"
+    );
+    xml = xml.replace(
+      new RegExp(`\\bla${spacer}(${modEsc})`, "gi"),
+      "el$1$2"
+    );
+    xml = xml.replace(
+      new RegExp(`\\bLa${spacer}(${modEsc})`, "gi"),
+      "El$1$2"
+    );
+  } else {
+    xml = xml.replace(
+      new RegExp(`(en\\s+el\\s+marco\\s+)del${spacer}(${modEsc})`, "gi"),
+      "$1de la$2$3"
+    );
+    xml = xml.replace(
+      new RegExp(`(se\\s+adjudic[oó]\\s+)el${spacer}(${modEsc})`, "gi"),
+      "$1la$2$3"
+    );
+    xml = xml.replace(
+      new RegExp(`\\bdel${spacer}(${modEsc})`, "gi"),
+      "de la$1$2"
+    );
+    xml = xml.replace(
+      new RegExp(`\\bal${spacer}(${modEsc})`, "gi"),
+      "a la$1$2"
+    );
+    xml = xml.replace(
+      new RegExp(`\\bel${spacer}(${modEsc})`, "gi"),
+      "la$1$2"
+    );
+    xml = xml.replace(
+      new RegExp(`\\bEl${spacer}(${modEsc})`, "gi"),
+      "La$1$2"
+    );
+  }
+
+  return xml;
+}
+
+/**
+ * Homogeneiza integralmente el documento XML asegurando:
+ * 1. Denominación oficial completa de la Secretaría de Infraestructura y Planeamiento Urbano.
+ * 2. Concordancia gramatical automática del artículo según la modalidad contractual.
+ * 3. Sangría oficial de 1,75 cm (993 twips) y texto justificado en todos los párrafos de VISTO y CONSIDERANDO.
+ * 4. Técnica legislativa estricta en puntuación (; para considerandos, : para el último considerando de normas, ; y para el VISTO).
+ * 5. Eliminación de campos residuales de correspondencia.
+ */
+export function homogeneizarDocumentoWordXml(
+  docXml: string,
+  esNorma: boolean,
+  data?: AdendaData
+): string {
   let xml = limpiarCamposMailMerge(docXml);
+
+  // 1. Reemplazo estricto de Secretaría / Secretario de Infraestructura y Planeamiento por ... Urbano
+  xml = xml.replace(
+    /Secretar[ií]a\s+de\s+Infraestructura\s+y\s+Planeamiento(?!\s+Urbano)/gi,
+    "Secretaría de Infraestructura y Planeamiento Urbano"
+  );
+  xml = xml.replace(
+    /Secretario\s+de\s+Infraestructura\s+y\s+Planeamiento(?!\s+Urbano)/gi,
+    "Secretario de Infraestructura y Planeamiento Urbano"
+  );
+
+  // 1.1 Quitar posible doble espacio después de "representada por" en la comparecencia de la Adenda
+  xml = xml.replace(/(representada\s+por)\s{2,}/gi, "$1 ");
+
+  // 1.2 Unificar formato de numeración de artículos en normas legales a "ARTÍCULO X°):"
+  xml = xml.replace(
+    /\b(ART[IÍ]CULO\s+\d+)(?:[°º\s\.\-\)]*?)(?::|\.-|\.-\)|\)\.-|\)\.|\):|\)\s*:|\s+-)\s*/gi,
+    "$1°): "
+  );
+
+  // 2. Concordancia gramatical automática del artículo según la modalidad
+  if (data) {
+    const modalidadCompleta =
+      ensamblarModalidadContrato(data.modalidadContratoTipo, data.modalidadContratoNumero) ||
+      data.modalidadContrato ||
+      "";
+    if (modalidadCompleta) {
+      xml = corregirConcordanciaModalidadXml(xml, modalidadCompleta);
+      if (data.modalidadContratoTipo && data.modalidadContratoTipo !== modalidadCompleta) {
+        xml = corregirConcordanciaModalidadXml(xml, data.modalidadContratoTipo);
+      }
+
+      // Concordancia preventiva si quedó la etiqueta «Modalidad»
+      const esMasc = /^(?:concurso|convenio|contrato)/i.test(modalidadCompleta.trim());
+      const spacer = `(\\s*(?:<\\/w:t><\\/w:r>[\\s\\S]*?<w:t[^>]*>)?\\s*)`;
+      if (esMasc) {
+        xml = xml.replace(new RegExp(`(en\\s+el\\s+marco\\s+)de\\s+la${spacer}(«Modalidad»)`, "gi"), "$1del$2$3");
+        xml = xml.replace(new RegExp(`(se\\s+adjudic[oó]\\s+)la${spacer}(«Modalidad»)`, "gi"), "$1el$2$3");
+        xml = xml.replace(new RegExp(`\\bde\\s+la${spacer}(«Modalidad»)`, "gi"), "del$1$2");
+        xml = xml.replace(new RegExp(`\\ba\\s+la${spacer}(«Modalidad»)`, "gi"), "al$1$2");
+        xml = xml.replace(new RegExp(`\\bla${spacer}(«Modalidad»)`, "gi"), "el$1$2");
+      }
+    }
+  }
 
   const pRegex = /<w:p(?:[\s>][\s\S]*?<\/w:p>|\/>)/g;
   xml = xml.replace(pRegex, (pXml) => {
@@ -1434,7 +1661,29 @@ export function homogeneizarDocumentoWordXml(docXml: string, esNorma: boolean): 
       return pMod;
     }
 
-    return pXml;
+    // C) Párrafos generales del cuerpo (cláusulas, artículos, resoluciones, títulos):
+    // Asegurar espaciado uniforme { before: 0, after: 240, line: 360 }
+    let pMod = pXml;
+    if (/<w:pPr>/.test(pMod)) {
+      if (/<w:spacing[^>]*\/>/.test(pMod)) {
+        pMod = pMod.replace(
+          /<w:spacing[^>]*\/>/,
+          `<w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/>`
+        );
+      } else {
+        pMod = pMod.replace(
+          /<w:pPr>/,
+          `<w:pPr><w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/>`
+        );
+      }
+    } else {
+      pMod = pMod.replace(
+        /(<w:p(?:\s[^>]*)?>)/,
+        `$1<w:pPr><w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/></w:pPr>`
+      );
+    }
+
+    return pMod;
   });
 
   return xml;
@@ -1529,7 +1778,7 @@ export async function generarYDescargarAdenda(data: AdendaData): Promise<Blob> {
       }
     }
 
-    docXml = homogeneizarDocumentoWordXml(docXml, false);
+    docXml = homogeneizarDocumentoWordXml(docXml, false, data);
     docXml = aplicarNegritasDatosClave(docXml, data, calc);
     zip.file("word/document.xml", docXml);
   }

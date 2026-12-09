@@ -160,6 +160,34 @@ export function parsearCuadroModificatorioExcel(
     filaInicioDatos = 0;
   }
 
+  // Detección de columnas de incidencia en los encabezados si existen
+  let colIdxIncOrig = -1;
+  let colIdxIncNueva = -1;
+
+  for (let r = 0; r < filaInicioDatos; r++) {
+    const row = rows[r];
+    if (!row) continue;
+    for (let c = 0; c < row.length; c++) {
+      const celda = String(row[c] || '').toUpperCase();
+      if (celda.includes('INCIDENCIA') || celda.includes('INCID.')) {
+        if (celda.includes('AUTORIZ') || celda.includes('ORIG')) {
+          colIdxIncOrig = c;
+        } else if (
+          celda.includes('A AUTORIZ') ||
+          celda.includes('CONVAL') ||
+          celda.includes('APROB') ||
+          celda.includes('NUEV')
+        ) {
+          colIdxIncNueva = c;
+        } else if (colIdxIncOrig === -1) {
+          colIdxIncOrig = c;
+        } else if (colIdxIncNueva === -1) {
+          colIdxIncNueva = c;
+        }
+      }
+    }
+  }
+
   // Paso 2: Lectura secuencial estricta de filas
   for (let r = filaInicioDatos; r < rows.length; r++) {
     const row = rows[r];
@@ -234,12 +262,52 @@ export function parsearCuadroModificatorioExcel(
       continue;
     }
 
-    const importeOriginal = parsearNumeroExcel(row[6]);
-    const importeNuevo = parsearNumeroExcel(row[7]);
+    // FIDELIDAD CONTABLE ESTRICTA: Preservar importes e incidencias literales de Excel
+    const tieneColImpOrig = row[6] !== '' && row[6] !== null && row[6] !== undefined;
+    const tieneColImpNuevo = row[7] !== '' && row[7] !== null && row[7] !== undefined;
+
+    const importeOriginal = esRubro
+      ? 0
+      : tieneColImpOrig
+      ? parsearNumeroExcel(row[6])
+      : roundTo(precioUnitario * cantidadOriginal, 2);
+
+    const importeNuevo = esRubro
+      ? 0
+      : tieneColImpNuevo
+      ? parsearNumeroExcel(row[7])
+      : roundTo(precioUnitario * cantidadNueva, 2);
+
     const cantidadDisminucion = parsearNumeroExcel(row[8]);
     const importeDisminucion = parsearNumeroExcel(row[9]);
     const cantidadAumento = parsearNumeroExcel(row[10]);
     const importeAumento = parsearNumeroExcel(row[11]);
+
+    let incidenciaOriginal: number | undefined = undefined;
+    if (
+      colIdxIncOrig !== -1 &&
+      row[colIdxIncOrig] !== '' &&
+      row[colIdxIncOrig] !== null &&
+      row[colIdxIncOrig] !== undefined
+    ) {
+      const rawInc = parsearNumeroExcel(row[colIdxIncOrig]);
+      if (rawInc !== 0) {
+        incidenciaOriginal = Math.abs(rawInc) > 1 ? roundTo(rawInc / 100, 6) : roundTo(rawInc, 6);
+      }
+    }
+
+    let incidenciaNueva: number | undefined = undefined;
+    if (
+      colIdxIncNueva !== -1 &&
+      row[colIdxIncNueva] !== '' &&
+      row[colIdxIncNueva] !== null &&
+      row[colIdxIncNueva] !== undefined
+    ) {
+      const rawInc = parsearNumeroExcel(row[colIdxIncNueva]);
+      if (rawInc !== 0) {
+        incidenciaNueva = Math.abs(rawInc) > 1 ? roundTo(rawInc / 100, 6) : roundTo(rawInc, 6);
+      }
+    }
 
     items.push({
       id: `imp-${r}-${Math.random().toString(36).substr(2, 5)}`,
@@ -249,8 +317,10 @@ export function parsearCuadroModificatorioExcel(
       precioUnitario,
       cantidadOriginal,
       cantidadNueva,
-      importeOriginal: importeOriginal || roundTo(precioUnitario * cantidadOriginal, 2),
-      importeNuevo: importeNuevo || roundTo(precioUnitario * cantidadNueva, 2),
+      importeOriginal,
+      importeNuevo,
+      incidenciaOriginal,
+      incidenciaNueva,
       cantidadDisminucion,
       importeDisminucion,
       cantidadAumento,
@@ -392,7 +462,7 @@ export function generarPlantillaCuadroModificatorio(): Blob {
 
   const data = [
     ['MUNICIPALIDAD DE NEUQUÉN', '', '', '', '', '', '', '', '', '', '', ''],
-    ['SECRETARÍA DE INFRAESTRUCTURA Y PLANIFICACIÓN URBANA', '', '', '', '', '', '', '', '', '', '', ''],
+    ['SECRETARÍA DE INFRAESTRUCTURA Y PLANEAMIENTO URBANO', '', '', '', '', '', '', '', '', '', '', ''],
     ['CUADRO MODIFICATORIO DE CONTRATO (ALTERACIÓN CONTRACTUAL)', '', '', '', '', '', '', '', '', '', '', ''],
     ['', '', '', '', '', '', '', '', '', '', '', ''],
     ['OBRA: PAVIMENTACIÓN Y DRENAJE PLUVIAL BARRIO CONFLUENCIA', '', '', '', 'EXPEDIENTE: OE-4892-M-2024', '', '', '', '', '', '', ''],
